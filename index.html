@@ -107,6 +107,11 @@ async function connect(){
     say('Connecting…');
     device.ongattdisconnected=()=>{enable(false);$('connect').disabled=false;say('Disconnected. Tap Connect watch.')};
     const server=await device.gatt.connect();
+    try{
+      const bs=await server.getPrimaryService('battery_service');
+      const level=await (await bs.getCharacteristic('battery_level')).readValue();
+      $('batt').textContent=level.getUint8(0)+'%';
+    }catch(e){$('batt').textContent='n/a'}
     const uart=await server.getPrimaryService(NUS);
     tx=await uart.getCharacteristic(NUS.replace('0001','0002'));
     const rx=await uart.getCharacteristic(NUS.replace('0001','0003'));
@@ -116,8 +121,6 @@ async function connect(){
     enable(true);
     say('Connected. Walk a few steps to update the count.');
     await send(5,6,[1]);
-    const level=await (await (await server.getPrimaryService('battery_service')).getCharacteristic('battery_level')).readValue();
-    $('batt').textContent=level.getUint8(0)+'%';
   }catch(err){
     if(device && device.gatt.connected) say('Connected, but one item failed to load: '+err.message);
     else{
