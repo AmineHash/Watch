@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>My watch</title>
+<style>
+body{margin:0;background:#0F1318;color:#F3F5F7;font:16px system-ui,sans-serif;color-scheme:dark}
+main{max-width:420px;margin:auto;padding:24px 20px;display:grid;gap:12px}
+h1{margin:0;font-size:30px}
+p{margin:0;color:#A3AEBB}
+.card{background:#1A2028;border-radius:20px;padding:18px}
+button{min-height:56px;border:0;border-radius:16px;background:#5EE0C2;color:#0F1318;font:600 16px system-ui,sans-serif}
+button:disabled{opacity:.35}
+#ring{width:200px;height:200px;border-radius:50%;margin:auto;display:grid;place-items:center;background:conic-gradient(#5EE0C2 var(--p,0%),#2A323C 0)}
+#ring div{width:172px;height:172px;border-radius:50%;background:#0F1318;display:grid;place-content:center;text-align:center}
+#steps{font-size:48px;font-weight:700}
+.row{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;text-align:center}
+.row .card{padding:14px 4px}
+b{display:block;font-size:22px}
+</style>
+</head>
+<body>
+<main>
+  <h1>My watch</h1>
+  <p id="status" role="status">Not connected</p>
+  <button id="connect">Connect watch</button>
+  <div id="ring"><div><span id="steps">--</span><p>of 5,000 steps</p></div></div>
+  <div class="row">
+    <div class="card"><b id="km">--</b><p>km</p></div>
+    <div class="card"><b id="kcal">--</b><p>kcal</p></div>
+    <div class="card"><b id="batt">--</b><p>battery</p></div>
+  </div>
+  <button id="find" disabled>Find my watch</button>
+  <button id="time" disabled>Set watch time</button>
+</main>
+<script>
+const NUS='6e400001-b5a3-f393-e0a9-e50e24dcca9f';
+const $=id=>document.getElementById(id);
+const say=t=>$('status').textContent=t;
+let tx, buf=[], queue=Promise.resolve();
+
+const sum=a=>a.reduce((s,v,i)=>i===3?s:s+v,0)&255;
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+
+function write(bytes){
+  const job=queue.then(async()=>{
+    for(let i=0;i<bytes.length;i+=20){
+      await tx.writeValueWithoutResponse(new Uint8Array(bytes.slice(i,i+20)));
+      await wait(20);
+    }
+    await wait(150);
+  });
+  queue=job.catch(()=>{});
+  return job;
+}
+
+function send(cmd,key,data=[]){
+  const f=[0xDF,0,data.length+5,0,cmd,0x10,key,0,data.length,...data];
+  f[3]=sum(f);
+  return write(f);
+}
+
+function ack(cmd,key){
+  const f=[0xFD,0,5,0,cmd,key,0,0,1];
+  f[3]=sum(f);
+  return write(f);
+}
+
+function receive(e){
+  const part=[...new Uint8Array(e.target.value.buffer)];
+  if(!buf.length && part[0]!==0xDF) return;
+  buf.push(...part);
+  const size=((buf[1]<<8)|buf[2])+4;
+  if(buf.length<3 || buf.length<size) return;
+  const f=buf.slice(0,size);
+  buf=[];
+  ack(f[4],f[6]).catch(()=>{});
+  if(f[4]===5 && f[6]===12 && f.length>=21){
+    const num=i=>new DataView(new Uint8Array(f).buffer).getUint32(i);
+    const steps=num(9);
+    $('steps').textContent=steps.toLocaleString('en');
+    $('km').textContent=(num(13)/1000).toFixed(2);
+    $('kcal').textContent=Math.floor(num(17)/1000);
+    $('ring').style.setProperty('--p',Math.min(100,steps/50)+'%');
+  }
+}
+
+function setTime(){
+  const d=new Date();
+  const v=(d.getFullYear()-2000)*2**26+(d.getMonth()+1)*2**22+d.getDate()*2**17
+    +d.getHours()*2**12+d.getMinutes()*2**6+d.getSeconds();
+  return send(2,1,[v>>>24,(v>>>16)&255,(v>>>8)&255,v&255]);
+}
+
+const enable=on=>['find','time'].forEach(id=>$(id).disabled=!on);
+
+async function connect(){
+  if(!navigator.bluetooth) return say('This browser can’t use Bluetooth. Open this page in Chrome on Android.');
+  $('connect').disabled=true;
+  let device;
+  try{
+    device=await navigator.bluetooth.requestDevice({
+      filters:[{namePrefix:'ULTRA9'}],
+      optionalServices:[NUS,'battery_service']
+    });
+    say('Connecting…');
+    device.ongattdisconnected=()=>{enable(false);$('connect').disabled=false;say('Disconnected. Tap Connect watch.')};
+    const server=await device.gatt.connect();
+    const uart=await server.getPrimaryService(NUS);
+    tx=await uart.getCharacteristic(NUS.replace('0001','0002'));
+    const rx=await uart.getCharacteristic(NUS.replace('0001','0003'));
+    buf=[];
+    rx.oncharacteristicvaluechanged=receive;
+    await rx.startNotifications();
+    enable(true);
+    say('Connected. Walk a few steps to update the count.');
+    await send(5,6,[1]);
+    const level=await (await (await server.getPrimaryService('battery_service')).getCharacteristic('battery_level')).readValue();
+    $('batt').textContent=level.getUint8(0)+'%';
+  }catch(err){
+    if(device && device.gatt.connected) say('Connected, but one item failed to load: '+err.message);
+    else{
+      $('connect').disabled=false;
+      say('Couldn’t connect. Close HryFine, keep the watch close and try again.');
+    }
+  }
+}
+
+$('connect').onclick=connect;
+$('find').onclick=()=>send(2,11,[1]).then(()=>say('Buzz sent.')).catch(()=>say('Couldn’t send. Reconnect and try again.'));
+$('time').onclick=()=>setTime().then(()=>say('Time sent. Check your watch.')).catch(()=>say('Couldn’t send. Reconnect and try again.'));
+</script>
+</body>
+</html>
