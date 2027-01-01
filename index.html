@@ -18,6 +18,13 @@ button:disabled{opacity:.35}
 .row{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;text-align:center}
 .row .card{padding:14px 4px}
 b{display:block;font-size:22px}
+nav{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+section{display:grid;gap:12px}[hidden]{display:none}
+nav button{background:#1A2028;color:#F3F5F7;min-height:48px}
+nav button[aria-pressed=true]{background:#F3F5F7;color:#0F1318}
+.card{display:grid;gap:10px}label{display:flex;justify-content:space-between;align-items:center;gap:10px}
+input,select{font:inherit;background:#0F1318;color:#F3F5F7;border:1px solid #3A444F;border-radius:10px;padding:8px;min-height:28px}
+input[type=number]{width:90px}
 </style>
 </head>
 <body>
@@ -25,7 +32,9 @@ b{display:block;font-size:22px}
   <h1>My watch</h1>
   <p id="status" role="status">Not connected</p>
   <button id="connect">Connect watch</button>
-  <div id="ring"><div><span id="steps">--</span><p>of 5,000 steps</p></div></div>
+  <nav><button data-tab="today" aria-pressed="true">Today</button><button data-tab="faces" aria-pressed="false">Faces</button><button data-tab="settings" aria-pressed="false">Settings</button></nav>
+  <section id="today">
+  <div id="ring"><div><span id="steps">--</span><p id="goaltext">of 5,000 steps</p></div></div>
   <div class="row">
     <div class="card"><b id="km">--</b><p>km</p></div>
     <div class="card"><b id="kcal">--</b><p>kcal</p></div>
@@ -33,6 +42,14 @@ b{display:block;font-size:22px}
   </div>
   <button id="find" disabled>Find my watch</button>
   <button id="time" disabled>Set watch time</button>
+  </section>
+  <section id="faces" hidden><p>Switch between the faces already on your watch.</p><button data-w id="load" disabled>Show my watch faces</button><div id="list" style="display:grid;gap:10px"></div></section>
+  <section id="settings" hidden>
+    <div class="card"><label>Daily step goal <input type="number" id="goal" value="5000" min="1000" step="500"></label><button data-w id="savegoal">Save goal</button></div>
+    <div class="card"><b>Alarm</b><label>Every day at <input type="time" id="alarm" value="07:00"></label><p>Replaces all alarms on the watch.</p><button data-w id="savealarm">Set alarm</button></div>
+    <div class="card"><b>Raise to wake</b><label>From <input type="time" id="wakea" value="07:00"> to <input type="time" id="wakeb" value="23:00"></label><button data-w data-on="wake">Turn on</button><button data-w data-off="wake">Turn off</button></div><div class="card"><b>Do not disturb</b><label>From <input type="time" id="dnda" value="23:00"> to <input type="time" id="dndb" value="07:00"></label><button data-w data-on="dnd">Turn on</button><button data-w data-off="dnd">Turn off</button></div><div class="card"><b>Drink water reminder</b><p>Every hour, 9:00 to 18:00.</p><button data-w data-on="water">Turn on</button><button data-w data-off="water">Turn off</button></div><div class="card"><b>Move reminder</b><p>Every hour, 9:00 to 18:00, weekdays.</p><button data-w data-on="sit">Turn on</button><button data-w data-off="sit">Turn off</button></div>
+    <div class="card"><b>Clock format</b><button data-w data-clock="0">Use 24-hour</button><button data-w data-clock="1">Use 12-hour</button></div>
+  </section>
 </main>
 <script>
 const NUS='6e400001-b5a3-f393-e0a9-e50e24dcca9f';
@@ -76,13 +93,14 @@ function receive(e){
   const f=buf.slice(0,size);
   buf=[];
   ack(f[4],f[6]).catch(()=>{});
+  if(f[4]===15 && f[6]===9) showFaces(f.slice(9));
   if(f[4]===5 && f[6]===12 && f.length>=21){
     const num=i=>new DataView(new Uint8Array(f).buffer).getUint32(i);
     const steps=num(9);
     $('steps').textContent=steps.toLocaleString('en');
     $('km').textContent=(num(13)/1000).toFixed(2);
     $('kcal').textContent=Math.floor(num(17)/1000);
-    $('ring').style.setProperty('--p',Math.min(100,steps/50)+'%');
+    $('ring').style.setProperty('--p',Math.min(100,steps/goal*100)+'%');
   }
 }
 
@@ -93,7 +111,8 @@ function setTime(){
   return send(2,1,[v>>>24,(v>>>16)&255,(v>>>8)&255,v&255]);
 }
 
-const enable=on=>['find','time'].forEach(id=>$(id).disabled=!on);
+const enable=on=>document.querySelectorAll('[data-w],#find,#time').forEach(b=>b.disabled=!on);
+enable(false);
 
 async function connect(){
   if(!navigator.bluetooth) return say('This browser can’t use Bluetooth. Open this page in Chrome on Android.');
@@ -131,6 +150,64 @@ async function connect(){
 }
 
 $('connect').onclick=connect;
+
+let goal=5000;
+try{goal=+localStorage.getItem('goal')||5000}catch(e){}
+const showGoal=()=>{$('goal').value=goal;$('goaltext').textContent='of '+goal.toLocaleString('en')+' steps'};
+showGoal();
+
+const act=(job,msg)=>job.then(()=>say(msg)).catch(()=>say('Couldn’t send. Reconnect and try again.'));
+const u32=v=>[v>>>24,(v>>>16)&255,(v>>>8)&255,v&255];
+const mins=id=>{const [h,m]=$(id).value.split(':').map(Number);const t=h*60+m||0;return [t>>8,t&255]};
+
+document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('[data-tab]').forEach(x=>{
+    x.setAttribute('aria-pressed',x===b);
+    $(x.dataset.tab).hidden=x!==b;
+  });
+});
+
+$('savegoal').onclick=()=>{
+  goal=Math.max(1000,Math.round(+$('goal').value)||5000);
+  try{localStorage.setItem('goal',goal)}catch(e){}
+  showGoal();
+  act(send(2,3,u32(goal)),'Goal sent.');
+};
+
+$('savealarm').onclick=()=>{
+  const d=new Date(), [h,m]=$('alarm').value.split(':').map(Number);
+  if(isNaN(h)) return say('Pick an alarm time first.');
+  const v=(d.getFullYear()-2000)*2**26+(d.getMonth()+1)*2**22+d.getDate()*2**17+h*2**12+m*2**6;
+  act(send(2,2,[...u32(v),0x7F]),'Alarm sent. Check it on your watch.');
+};
+
+function toggle(k,on){
+  const x=on?1:0;
+  if(k==='wake') return send(2,9,[x,...mins('wakea'),...mins('wakeb')]);
+  if(k==='dnd') return send(2,20,[x,...mins('dnda'),...mins('dndb')]);
+  if(k==='water') return send(2,33,[0,x,4,9,18,0x7F]);
+  return send(2,5,[0,x,0,0,2,9,18,0x1F]);
+}
+document.querySelectorAll('[data-on]').forEach(b=>b.onclick=()=>act(toggle(b.dataset.on,true),'Turned on.'));
+document.querySelectorAll('[data-off]').forEach(b=>b.onclick=()=>act(toggle(b.dataset.off,false),'Turned off.'));
+document.querySelectorAll('[data-clock]').forEach(b=>b.onclick=()=>act(send(2,26,[+b.dataset.clock]),'Clock format sent.'));
+
+$('load').onclick=()=>act(send(15,1),'Asked the watch for its faces.');
+
+function showFaces(d){
+  const count=d[0], n=(d.length-9)/(count+1);
+  if(!count || !Number.isInteger(n) || n<1) return say('The watch sent a face list this page can’t read.');
+  const current=d.slice(1,1+n).join();
+  $('list').replaceChildren(...Array.from({length:count},(_,i)=>{
+    const code=d.slice(1+n*(i+1),1+n*(i+2));
+    const b=document.createElement('button');
+    b.textContent='Face '+(i+1)+(code.join()===current?' (in use)':'');
+    b.dataset.w='';
+    b.onclick=()=>act(send(15,3,code),'Face '+(i+1)+' selected.');
+    return b;
+  }));
+  say('Tap a face to use it.');
+}
 $('find').onclick=()=>send(2,11,[1]).then(()=>say('Buzz sent.')).catch(()=>say('Couldn’t send. Reconnect and try again.'));
 $('time').onclick=()=>setTime().then(()=>say('Time sent. Check your watch.')).catch(()=>say('Couldn’t send. Reconnect and try again.'));
 </script>
