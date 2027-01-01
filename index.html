@@ -43,7 +43,7 @@ input[type=number]{width:90px}
   <button id="find" disabled>Find my watch</button>
   <button id="time" disabled>Set watch time</button>
   </section>
-  <section id="faces" hidden><p>Switch between the faces already on your watch.</p><button data-w id="load" disabled>Show my watch faces</button><div id="list" style="display:grid;gap:10px"></div></section>
+  <section id="faces" hidden><p>Tap a design to save it, then add it in HryFine under Dial → DIY dial.</p><div id="lib" style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px"></div><p>Switch between the faces already on your watch.</p><button data-w id="load" disabled>Show my watch faces</button><div id="list" style="display:grid;gap:10px"></div></section>
   <section id="settings" hidden>
     <div class="card"><label>Daily step goal <input type="number" id="goal" value="5000" min="1000" step="500"></label><button data-w id="savegoal">Save goal</button></div>
     <div class="card"><b>Alarm</b><label>Every day at <input type="time" id="alarm" value="07:00"></label><p>Replaces all alarms on the watch.</p><button data-w id="savealarm">Set alarm</button></div>
@@ -210,6 +210,31 @@ function showFaces(d){
 }
 $('find').onclick=()=>send(2,11,[1]).then(()=>say('Buzz sent.')).catch(()=>say('Couldn’t send. Reconnect and try again.'));
 $('time').onclick=()=>setTime().then(()=>say('Time sent. Check your watch.')).catch(()=>say('Couldn’t send. Reconnect and try again.'));
+
+const pals=[['#000','#5EE0C2'],['#000','#FF7A59'],['#0B1026','#8FA8FF'],['#10231B','#CBE58E'],['#1C1014','#FF9EC0'],['#000','#E8E8E8']];
+const arts=[
+  (g,c)=>{g.fillRect(140,390,88,6)},
+  (g,c)=>{g.beginPath();g.arc(184,448,130,Math.PI,0);g.fill()},
+  (g,c)=>{g.lineWidth=10;g.beginPath();g.arc(184,224,165,.15*Math.PI,.85*Math.PI);g.stroke()},
+  (g,c)=>{for(let x=0;x<5;x++)for(let y=0;y<2;y++){g.beginPath();g.arc(104+x*40,370+y*36,5,0,7);g.fill()}},
+  (g,c)=>{g.beginPath();g.moveTo(0,448);g.lineTo(368,330);g.lineTo(368,448);g.fill()},
+  (g,c)=>{g.fillRect(24,60,8,328)}
+];
+pals.forEach(([bg,fg],i)=>arts.forEach((art,j)=>{
+  const cv=document.createElement('canvas');
+  cv.width=368;cv.height=448;
+  const g=cv.getContext('2d');
+  g.fillStyle=bg;g.fillRect(0,0,368,448);
+  g.fillStyle=g.strokeStyle=fg;g.lineCap='round';
+  art(g);
+  const a=document.createElement('a'), n=i*6+j+1;
+  a.href=cv.toDataURL('image/png');
+  a.download='face-'+n+'.png';
+  a.setAttribute('aria-label','Save design '+n);
+  cv.style.cssText='width:100%;display:block;border-radius:18px;border:1px solid #3A444F';
+  a.append(cv);
+  $('lib').append(a);
+}));
 </script>
 </body>
 </html>
